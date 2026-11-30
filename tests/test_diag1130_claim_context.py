@@ -327,3 +327,21 @@ def test_other_claim_writers_do_not_write_the_column():
         assert 'claim_context' not in (ROOT / f'src/behive/engine/{name}.py').read_text(), name
     assert 'claim_context' not in (ROOT / 'src/behive/sr_bridge.py').read_text()
     assert (ROOT / 'src/behive/engine/claim_context.py').is_file()
+
+
+# ---- token budget (R-47) ---------------------------------------------------------------------------------
+# A truncated JSON response fails the whole extraction phase, and each row may now carry a context object:
+# the extraction call must leave room for it (Grok 0.7.0 extraction responses reached 942 of 1024 tokens).
+
+def test_extraction_call_uses_the_named_token_budget_of_at_least_2048(monkeypatch):
+    from behive.engine import source_extraction as se
+    budget = getattr(se, 'EXTRACTION_MAX_TOKENS', None)
+    assert isinstance(budget, int) and budget >= 2048, f'EXTRACTION_MAX_TOKENS={budget!r}'
+    seen = []
+
+    def complete(**kwargs):
+        seen.append(kwargs.get('max_tokens'))
+        return json.dumps([row(context=FIELDS)])
+    monkeypatch.setattr('behive.engine.llm.complete', complete)
+    claims = asyncio.run(extract_source_claims([{'url': URL, 'raw_text': SOURCE}], TOPIC))
+    assert seen == [budget] and len(claims) == 1
