@@ -494,7 +494,7 @@ class ClaimsRepairTests(unittest.TestCase):
         self.assertEqual(complete.call_count, MAX_DOCUMENTS)
         for call in complete.call_args_list:
             self.assertEqual(call.kwargs['stage'], 'process')
-            self.assertEqual(call.kwargs['max_tokens'], 1024)
+            self.assertEqual(call.kwargs['max_tokens'], 2048)
             self.assertLessEqual(len(call.kwargs['prompt'].split('SOURCE:\n')[1]), MAX_SOURCE_CHARS)
             self.assertNotIn('model', call.kwargs)
 
