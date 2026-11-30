@@ -100,7 +100,8 @@ CREATE TABLE IF NOT EXISTS hive_claims (
     extracted_at TIMESTAMPTZ DEFAULT NOW(),
     verified BOOLEAN DEFAULT FALSE,
     evidence_flags TEXT,
-    is_garbage BOOLEAN DEFAULT FALSE
+    is_garbage BOOLEAN DEFAULT FALSE,
+    claim_context JSONB  -- subject/document/jurisdiction/period, see migrations/20261130_claim_context.sql
 );
 
 CREATE INDEX IF NOT EXISTS idx_claims_mission ON hive_claims(mission_id);

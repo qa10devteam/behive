@@ -2218,6 +2218,7 @@ class ProcessingDrones:
     async def _extract_source_claims(self, docs: list[dict], topic: str, *, clock=None) -> int:
         """Commit each finished document; later failures never undo earlier work."""
         from contextlib import closing
+        from behive.engine import claim_context
         from behive.engine.claim_ids import claim_id_expression
         from behive.engine.db import get_pg_connection
         from behive.engine.source_extraction import MAX_DOCUMENTS, ExtractionProgress, extract_source_claims
@@ -2258,19 +2259,34 @@ class ProcessingDrones:
                             (self.mission_id,))
                 seen = {row[0] for row in cur.fetchall()}
                 id_sql = claim_id_expression(cur) if claims else None
+                # Probe the column only when there is context to store; no DDL, no extra query otherwise.
+                store_context = (any(getattr(claim, "context", None) for claim in claims)
+                                 and claim_context.writer_column_available(cur))
                 for claim in claims:
                     key = claim.claim[:160]
                     if key in seen:
                         counts["claims_duplicates"] += 1
                         continue
-                    cur.execute(f"""
-                        INSERT INTO hive_claims
-                            (id, mission_id, claim, evidence, source_url, claim_type,
-                             confidence, quality_score, source_operation, is_garbage, extracted_at)
-                        VALUES ({id_sql}, %s, %s, %s, %s, 'source_extraction',
-                                %s, %s, 'byok_source_extraction', false, NOW())
-                    """, (self.mission_id, claim.claim, claim.evidence, claim.source_url,
-                          claim.confidence, claim.confidence))
+                    context_json = claim_context.serialize(getattr(claim, "context", None)) if store_context else None
+                    if context_json is not None:
+                        cur.execute(f"""
+                            INSERT INTO hive_claims
+                                (id, mission_id, claim, evidence, source_url, claim_type,
+                                 confidence, quality_score, source_operation, is_garbage, extracted_at,
+                                 claim_context)
+                            VALUES ({id_sql}, %s, %s, %s, %s, 'source_extraction',
+                                    %s, %s, 'byok_source_extraction', false, NOW(), %s::jsonb)
+                        """, (self.mission_id, claim.claim, claim.evidence, claim.source_url,
+                              claim.confidence, claim.confidence, context_json))
+                    else:
+                        cur.execute(f"""
+                            INSERT INTO hive_claims
+                                (id, mission_id, claim, evidence, source_url, claim_type,
+                                 confidence, quality_score, source_operation, is_garbage, extracted_at)
+                            VALUES ({id_sql}, %s, %s, %s, %s, 'source_extraction',
+                                    %s, %s, 'byok_source_extraction', false, NOW())
+                        """, (self.mission_id, claim.claim, claim.evidence, claim.source_url,
+                              claim.confidence, claim.confidence))
                     seen.add(key)
                     saved += 1
                 # Claims and progress share ONE document transaction. Merge under

@@ -27,6 +27,7 @@ URL_A = 'https://example.test/nis2-a'
 URL_B = 'https://example.test/nis2-b'
 CLAIM_1 = 'Kolejne audyty trzeba będzie przeprowadzać co najmniej raz na trzy lata.'
 CLAIM_2 = 'Podmioty kluczowe w Polsce podlegają nowym obowiązkom od 2026 roku.'
+CLAIM_3 = 'Dyrektywa NIS 2 obowiązuje w całej Unii Europejskiej.'
 SOURCE = 'Ustawa o krajowym systemie cyberbezpieczeństwa. ' + CLAIM_2 + ' ' + CLAIM_1
 CONTEXT_1 = {'subject': 'Podmioty kluczowe', 'document': 'Ustawa o krajowym systemie cyberbezpieczeństwa',
              'jurisdiction': 'Polsce', 'period': 'od 2026 roku'}
@@ -69,10 +70,10 @@ def fake_model(rows):
     return complete
 
 
-def extract(monkeypatch, docs, rows):
+def extract(monkeypatch, docs, rows, source=SOURCE):
     monkeypatch.setattr('behive.engine.llm.complete', fake_model(rows))
     return asyncio.run(drones()._extract_source_claims(
-        [{'url': u, 'raw_text': SOURCE} for u in docs], 'NIS 2'))
+        [{'url': u, 'raw_text': source} for u in docs], 'NIS 2'))
 
 
 def stored(db):
@@ -125,8 +126,10 @@ def test_without_the_column_claims_are_stored_as_today_with_one_warning(ctx_db, 
     with caplog.at_level(logging.WARNING):
         assert extract(monkeypatch, [URL_A], rows_with_context()) == 2
         # A second document and a second pass in the same process must not repeat the warning.
-        assert extract(monkeypatch, [URL_B], [dict(rows_with_context()[0], claim=CLAIM_2, evidence=CLAIM_2)]) == 1
-    assert sorted(c for c, _ in stored(ctx_db)) == sorted([CLAIM_1, CLAIM_2, CLAIM_2])
+        assert extract(monkeypatch, [URL_B], [dict(rows_with_context()[0], claim=CLAIM_3, evidence=CLAIM_3,
+                                                context={'subject': 'Dyrektywa NIS 2'})],
+                       source=CLAIM_3) == 1
+    assert sorted(c for c, _ in stored(ctx_db)) == sorted([CLAIM_1, CLAIM_2, CLAIM_3])
     with ctx_db.conn, ctx_db.conn.cursor() as cur:
         cur.execute("SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() "
                     "AND table_name = 'hive_claims' AND column_name = 'claim_context'")

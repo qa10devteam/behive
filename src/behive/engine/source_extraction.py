@@ -14,6 +14,7 @@ import time
 from typing import Callable
 from urllib.parse import urlparse
 
+from behive.engine.claim_context import validate_context
 from behive.hygiene import sanitize_claim
 
 MAX_DOCUMENTS = 60
@@ -41,6 +42,8 @@ class SourceClaim:
     evidence: str
     source_url: str
     confidence: float
+    # Optional source-grounded metadata (see claim_context); never evidence, never part of validation.
+    context: dict | None = field(default=None, hash=False)
 
 
 def _normalized(text: str) -> str:
@@ -112,6 +115,7 @@ async def extract_source_claims(
                   rows_capped=0, accepted=0, invalid_json=0, invalid_shape=0,
                   rejected_type=0, rejected_hygiene=0, rejected_evidence=0,
                   rejected_quote=0, rejected_confidence=0,
+                  context_fields_accepted=0, context_fields_dropped=0,
                   transient_errors=0, documents_failed=0,
                   documents_deadline_deferred=0)
     last_transient: Exception | None = None
@@ -151,9 +155,14 @@ async def extract_source_claims(
             prompt = (
                 f"Research topic: {topic}\n"
                 f"Select at most {MAX_CLAIMS_PER_DOCUMENT} relevant factual sentences from the source below. "
-                "Return ONLY a JSON array of objects with claim, evidence, confidence (0 to 1). "
-                "Both claim and evidence MUST be verbatim source quotes. Keep claim under 800 characters "
-                "and evidence under 500. Only select complete factual sentences that state a verifiable fact "
+                "Return ONLY a JSON array of objects with claim, evidence, confidence (0 to 1) and, optionally, "
+                "context. Both claim and evidence MUST be verbatim source quotes. Keep claim under 800 characters "
+                "and evidence under 500. The optional context is an object with the optional string fields "
+                "subject (who or what the sentence is about), document (the act, regulation, report or product "
+                "it belongs to), jurisdiction (country or region) and period (date or period the fact applies "
+                "to). Each context field MUST be a short verbatim span of the source (at most 120 characters, "
+                "one line, no URL) that is not the claim itself; omit a field you cannot copy from the source. "
+                "Only select complete factual sentences that state a verifiable fact "
                 "relevant to the topic, for example which company offers which product or service, prices, "
                 "deployments, clients, integrations, certifications, locations or figures. Sentences without "
                 "numbers are allowed. Skip marketing slogans, navigation text and opinions. "
@@ -234,7 +243,11 @@ async def extract_source_claims(
                     if not math.isfinite(confidence) or not 0.7 <= confidence <= 1:
                         counts["rejected_confidence"] += 1
                         continue
-                    claims.append(SourceClaim(claim, evidence, url, confidence))
+                    # Context is judged only for rows already accepted and cannot reject them.
+                    context, ctx_ok, ctx_dropped = validate_context(row.get("context"), source, claim)
+                    counts["context_fields_accepted"] += ctx_ok
+                    counts["context_fields_dropped"] += ctx_dropped
+                    claims.append(SourceClaim(claim, evidence, url, confidence, context))
                     counts["accepted"] += 1
             finally:
                 # No await: this callback, including its transaction, stays
