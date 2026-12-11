@@ -148,6 +148,11 @@ async def lifespan(app: FastAPI):
         print("   Run: behive init-db")
     except Exception as e:
         print(f"⚠️  Database check failed: {e}")
+    # Missions accepted before the last stop but never started go back to the queue.
+    try:
+        _resume_queued_missions()
+    except Exception as e:  # never keep the API from starting
+        log.warning("Resume of queued missions failed: %s: %s", type(e).__name__, e)
     yield
     print("🐝 BeHive API shutdown.")
 
@@ -205,6 +210,80 @@ def _emit_event(mission_id: str, event: str, data: dict):
             q.put_nowait(entry)
         except asyncio.QueueFull:
             pass
+
+
+# ─── Resume of queued missions after an API restart ──────────────────────────
+
+# Strong references to the resume tasks (asyncio keeps only weak ones); each task removes itself when done.
+_resume_tasks: set = set()
+# Missions already handed to the pipeline by a resume in this process: a second resume (a repeated lifespan
+# start) must not plan the same mission twice while its row still says 'queued'.
+_resumed_mission_ids: set = set()
+_DEFAULT_DEPTH = 3     # ResearchRequest defaults
+_DEFAULT_SCALE = 30
+
+
+def _resume_task_done(task: "asyncio.Task") -> None:
+    _resume_tasks.discard(task)
+    if not task.cancelled() and task.exception() is not None:
+        log.warning("Resumed mission task failed: %s: %s", type(task.exception()).__name__, task.exception())
+
+
+def _config_int(config, key: str, default: int, low: int, high: int) -> int:
+    """config[key] when it is an int (not a bool) inside the ResearchRequest range, else the default."""
+    value = config.get(key) if isinstance(config, dict) else None
+    if isinstance(value, int) and not isinstance(value, bool) and low <= value <= high:
+        return value
+    return default
+
+
+def _resume_queued_missions() -> list[str]:
+    """Re-schedule missions left in status 'queued' (accepted, never started) by an API restart.
+
+    Only status = 'queued' rows are read and nothing is written: running/done/error missions are not touched.
+    Oldest first (created_at, id as tiebreaker); depth and scale come from the mission's config, falling back
+    to the ResearchRequest defaults. Needs a running event loop. Returns the ids scheduled. A database that is
+    unavailable or a failing query is logged as a warning and yields [].
+    """
+    conn = None
+    try:
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute("SELECT id, topic, config FROM hive_missions WHERE status = 'queued' ORDER BY created_at, id")
+        rows = cur.fetchall()
+    except Exception as e:
+        log.warning("Cannot resume queued missions (database): %s: %s", type(e).__name__, str(e).strip()[:200])
+        return []
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    scheduled: list[str] = []
+    for mission_id, topic, config in rows:
+        if mission_id in _resumed_mission_ids:
+            continue
+        if isinstance(config, (str, bytes)):
+            try:
+                config = json.loads(config)
+            except ValueError:
+                config = None
+        if not (topic or "").strip():
+            log.warning("Queued mission %s has no topic; not resumed", mission_id)
+            continue
+        depth = _config_int(config, "depth", _DEFAULT_DEPTH, 1, 5)
+        scale = _config_int(config, "scale", _DEFAULT_SCALE, 10, 500)
+        _resumed_mission_ids.add(mission_id)
+        _emit_event(mission_id, "queued", {"resumed": True, "message": "Resumed after API restart"})
+        task = asyncio.create_task(_run_pipeline(mission_id, topic, depth, scale))
+        _resume_tasks.add(task)
+        task.add_done_callback(_resume_task_done)
+        scheduled.append(mission_id)
+    if scheduled:
+        log.info("Resumed %d queued mission(s) after API restart: %s", len(scheduled), ", ".join(scheduled))
+    return scheduled
 
 
 # ─── Security Middleware ──────────────────────────────────────────────────────

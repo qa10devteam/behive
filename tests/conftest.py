@@ -182,6 +182,8 @@ def pytest_configure(config):
             returncode=4,
         )
     _install_pg_connect_guard()
+    config.addinivalue_line(
+        "markers", "resume_queued: the test exercises the API's startup resume of 'queued' missions (see inert_startup_resume)")
     # One target for the whole session: the engine pool uses the same database.
     import behive.engine.db as _db_mod
     _db_mod.DSN = PG_DSN
@@ -270,6 +272,19 @@ def no_real_pipeline(monkeypatch):
         return None
 
     monkeypatch.setattr(behive.server, "_run_pipeline", _no_pipeline)
+
+
+@pytest.fixture(autouse=True)
+def inert_startup_resume(request, monkeypatch):
+    """The API lifespan resumes missions left 'queued' (server._resume_queued_missions). POST /research tests run with
+    no_real_pipeline, so the missions they create stay 'queued' in the shared test database, and any later test that
+    enters the lifespan (TestClient) would resume them with the REAL pipeline. In tests the resume schedules nothing,
+    except in tests marked resume_queued, which test the resume itself with their own recorder pipeline."""
+    if request.node.get_closest_marker("resume_queued") is not None:
+        return
+    import behive.server
+
+    monkeypatch.setattr(behive.server, "_resume_queued_missions", lambda: [])
 
 
 @pytest.fixture(autouse=True)
