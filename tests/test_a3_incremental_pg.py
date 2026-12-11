@@ -130,13 +130,18 @@ def test_later_fatal_failure_preserves_finished_documents(live_db, monkeypatch, 
         asyncio.run(drones()._extract_source_claims(docs, TOPIC))
     rows, config = readback(live_db)
     assert [r[0] for r in rows] == [d['raw_text'] for d in docs[:2]]
-    attempted = docs[:3] if failure in ('json', 'shape') else docs[:2]
+    # R-51: an invalid answer fails only its document (it stays pending); the pass is fatal on the
+    # streak of MAX_CONSECUTIVE_FAILED_DOCUMENTS invalid answers (documents 3-5), none of them attempted.
+    attempted = docs[:2]
     assert config['source_extraction']['attempted_urls'] == sorted(d['url'] for d in attempted)
     assert config['keep'] == {'unrelated': True}
     assert summary(caplog).phase_a3_status == 'failed'
+    if failure in ('json', 'shape'):
+        assert f'status=failed stage={failure} error_type=ValueError' in caplog.text
+        assert summary(caplog).phase_a3_error_type == 'ValueError'
     assert summary(caplog).phase_a3_counts['claims_saved'] == 2
     assert 'PRIVATE_PROVIDER_TEXT' not in caplog.text
-    assert len(calls) == (8 if failure == 'three_transient' else 3)
+    assert len(calls) == {'three_transient': 8, 'json': 5, 'shape': 5}.get(failure, 3)
 
 
 def test_sigkill_during_next_completion_keeps_committed_document(live_db):

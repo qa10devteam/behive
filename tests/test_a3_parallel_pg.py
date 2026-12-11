@@ -108,8 +108,13 @@ def test_fatal_page_drains_inflight_sibling_and_keeps_committed_pages(live_db, m
     seed(live_db, docs)
     second_started = threading.Event()
     third_started = threading.Event()
+    fourth_started = threading.Event()
     fatal_returned = threading.Event()
     calls = []
+    # R-51: one invalid answer fails only its document. The json/shape variants are fatal through the
+    # streak of MAX_CONSECUTIVE_FAILED_DOCUMENTS invalid answers (documents 2, 3, 4); the page in flight
+    # when the third one returns (document 5) is drained and committed, like the provider sibling.
+    bad = 'PRIVATE_PROVIDER_BODY' if failure == 'json' else '{}'
     def complete(prompt, **kw):
         doc = next(d for d in docs if d['raw_text'] in prompt)
         calls.append(doc['url'])
@@ -120,12 +125,23 @@ def test_fatal_page_drains_inflight_sibling_and_keeps_committed_pages(live_db, m
             second_started.set()
             third_started.wait(.3)
             assert readback(live_db)[0], 'First sibling must already be committed'
-            fatal_returned.set()
             if failure == 'provider':
+                fatal_returned.set()
                 raise TimeoutError('PRIVATE_PROVIDER_BODY')
-            return 'PRIVATE_PROVIDER_BODY' if failure == 'json' else '{}'
+            return bad
         if doc is docs[2]:
             third_started.set()
+            if failure == 'provider':
+                assert fatal_returned.wait(1)
+                time.sleep(.01)
+                return response(doc)
+            return bad
+        if doc is docs[3] and failure != 'provider':
+            fourth_started.wait(.3)
+            fatal_returned.set()
+            return bad
+        if doc is docs[4] and failure != 'provider':
+            fourth_started.set()
             assert fatal_returned.wait(1)
             time.sleep(.01)
             return response(doc)
@@ -134,14 +150,16 @@ def test_fatal_page_drains_inflight_sibling_and_keeps_committed_pages(live_db, m
     with caplog.at_level(logging.DEBUG), pytest.raises(RuntimeError):
         asyncio.run(drones()._extract_source_claims(docs, TOPIC))
     rows, config = readback(live_db)
-    assert {r[1] for r in rows} == {docs[0]['url'], docs[2]['url']}
-    attempted = {docs[0]['url'], docs[2]['url']}
-    if failure != 'provider':
-        attempted.add(docs[1]['url'])
+    committed = {docs[0]['url'], docs[2]['url']} if failure == 'provider' else {docs[0]['url'], docs[4]['url']}
+    assert {r[1] for r in rows} == committed
+    attempted = committed
     assert config['source_extraction']['attempted_urls'] == sorted(attempted)
     assert config['source_extraction']['pending'] == 5 - len(attempted)
-    assert len(calls) == 3
+    assert len(calls) == (3 if failure == 'provider' else 5)
     assert summary(caplog).phase_a3_status == 'failed'
+    if failure != 'provider':
+        assert f'status=failed stage={failure} error_type=ValueError' in caplog.text
+        assert summary(caplog).phase_a3_error_type == 'ValueError'
     assert summary(caplog).phase_a3_counts['claims_saved'] == 2
     assert 'PRIVATE_PROVIDER_BODY' not in caplog.text
 
