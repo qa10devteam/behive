@@ -2,6 +2,21 @@
 
 All notable changes to BeHive are documented here.
 
+## [0.8.1] — 2026-12-11
+
+### Added
+- Claim context: source extraction may return, next to each verbatim claim, a short context object (`subject`, `document`, `jurisdiction`, `period`). Every field must itself be a short verbatim span of the same source excerpt (one line, 2-120 characters, no URL, not the claim) and is dropped otherwise. Context never decides whether a claim is accepted and is not evidence. It is stored in the new nullable column `hive_claims.claim_context` (jsonb) and reaches the report synthesis only as data; the report's source list shows it after each cited claim. Existing claims are not backfilled
+- Missions accepted by `POST /research` (or the MCP `research_topic` tool) that were still waiting in status `queued` when the API stopped are scheduled again when it starts, oldest first, with their own depth and scale; no other mission is touched
+
+### Changed
+- The source-extraction model call has a named answer budget, `EXTRACTION_MAX_TOKENS = 2048` (was 1024), so answers that carry context are not cut off
+- One invalid model answer (not JSON, or not an array of claim objects) for one document no longer stops the source-extraction pass: that document fails alone, keeps no claims and stays pending for the next pass, and the pass goes on (status `partial`). Three failed documents in a row, or a pass without any valid answer, still fail the pass as before
+
+### Upgrade notes
+- Apply `src/behive/migrations/20261130_claim_context.sql` (`ALTER TABLE hive_claims ADD COLUMN IF NOT EXISTS claim_context jsonb`) by hand; BeHive never runs DDL itself. Without the column BeHive works as before and logs one warning per process when it cannot store context. The file now ships in the wheel and the sdist (`behive/migrations/`)
+- Run one API process per database (`behive serve --workers 1`, the default): the mission queue and the resume of queued missions work within one process
+- If the database is unreachable when the API starts, queued missions stay `queued` until the next start
+
 ## [0.8.0] — 2026-11-19
 
 ### Added

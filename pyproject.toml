@@ -6,11 +6,11 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-behive = ["init-db.sql", "engine/hive_api_sources.json", "../llms.txt"]
+behive = ["init-db.sql", "migrations/*.sql", "engine/hive_api_sources.json", "../llms.txt"]
 
 [project]
 name = "behive"
-version = "0.8.0"
+version = "0.8.1"
 description = "Research engine that builds structured knowledge graphs from any topic"
 readme = "README.md"
 license = "MIT"
