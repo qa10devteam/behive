@@ -14,6 +14,9 @@ import pytest
 
 from behive import server
 
+# These tests exercise the startup resume itself; tests/conftest.py makes it inert for every other test.
+pytestmark = pytest.mark.resume_queued
+
 NEW_NAME = "_resume_queued_missions"
 
 
