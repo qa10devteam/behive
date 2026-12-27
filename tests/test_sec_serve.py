@@ -43,7 +43,8 @@ def _call(app, scope, body=b""):
 
 # ─── the key reaches the server from the runtime file ─────────────────────────
 
-@pytest.mark.parametrize("line", ["BEHIVE_API_KEY=%s", "export BEHIVE_API_KEY=%s", 'export  BEHIVE_API_KEY="%s"'])
+@pytest.mark.parametrize("line", ["BEHIVE_API_KEY=%s", "export BEHIVE_API_KEY=%s", 'export  BEHIVE_API_KEY="%s"',
+                                  "export\tBEHIVE_API_KEY='%s'", "BEHIVE_AUTH_TOKEN=%s   # my key"])
 def test_the_runtime_file_sets_the_key(monkeypatch, tmp_path, line):
     from behive import auth, cli
     (tmp_path / "env").write_text(line % KEY + "\n")
@@ -64,13 +65,31 @@ def test_a_blank_key_in_the_environment_does_not_hide_the_key_in_the_file(monkey
     assert os.environ["BEHIVE_MODEL"] == "", "every other explicit value still wins, also an empty one"
 
 
-def test_an_explicit_key_wins_over_the_file(monkeypatch, tmp_path):
+@pytest.mark.parametrize("name", KEY_NAMES)
+def test_an_explicit_key_wins_over_the_file(monkeypatch, tmp_path, name):
     from behive import auth, cli
-    (tmp_path / "env").write_text("BEHIVE_API_KEY=from-file\n")
+    (tmp_path / "env").write_text("BEHIVE_API_KEY=from-file\nBEHIVE_AUTH_TOKEN=from-file\n")
     monkeypatch.setenv("BEHIVE_ENV_FILE", str(tmp_path / "env"))
-    monkeypatch.setenv("BEHIVE_API_KEY", KEY)
+    monkeypatch.setenv(name, KEY)
     cli._load_runtime_env()
     assert auth.configured_key() == KEY
+
+
+def test_a_public_comment_never_becomes_the_key(monkeypatch, tmp_path):
+    """Every setting of .env.example uncommented, without a value: no key, not a key everybody can read."""
+    import pathlib
+    import re
+    from behive import auth, cli
+    example = (pathlib.Path(__file__).resolve().parents[1] / ".env.example").read_text(encoding="utf-8")
+    lines = [m.group(0) for m in re.finditer(r"(?:BEHIVE_API_KEY|BEHIVE_AUTH_TOKEN)=.*", example)]
+    assert len(lines) >= 2
+    monkeypatch.setenv("BEHIVE_ENV_FILE", str(tmp_path / "env"))
+    for text in lines + ["BEHIVE_API_KEY=  # set me", "BEHIVE_AUTH_TOKEN=# set me"]:
+        for name in KEY_NAMES:
+            monkeypatch.delenv(name, raising=False)
+        (tmp_path / "env").write_text(text + "\n")
+        cli._load_runtime_env()
+        assert auth.configured_key() == "", text
 
 
 def test_the_cli_and_the_check_use_the_same_names():
@@ -108,6 +127,7 @@ def test_the_start_message_says_that_a_key_is_required(monkeypatch, capsys):
 @pytest.mark.parametrize("bind,expected", [
     ("127.0.0.1", "http://127.0.0.1:18091/research"), ("0.0.0.0", "http://127.0.0.1:18091/research"),
     ("", "http://127.0.0.1:18091/research"), ("::", "http://[::1]:18091/research"),
+    ("::0", "http://[::1]:18091/research"), ("0:0:0:0:0:0:0:0", "http://[::1]:18091/research"),
     ("::1", "http://[::1]:18091/research"), ("192.0.2.10", "http://192.0.2.10:18091/research"),
     ("behive.internal", "http://behive.internal:18091/research")])
 def test_research_topic_calls_the_address_and_port_of_its_own_serve(monkeypatch, bind, expected):
@@ -216,5 +236,42 @@ def test_a_hanging_mcp_process_is_killed(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "argv", ["behive", "serve"])
     cli.main()
     names = [c[0] for c in process.return_value.method_calls]
-    assert names == ["start", "terminate", "join", "is_alive", "kill"]
-    assert process.return_value.join.call_args.kwargs["timeout"] <= 10
+    assert names == ["start", "terminate", "join", "is_alive", "kill", "join"]
+    assert all(c.kwargs["timeout"] <= 10 for c in process.return_value.join.call_args_list)
+
+
+def test_a_second_signal_during_the_stop_still_kills_the_mcp_process(monkeypatch, tmp_path):
+    import multiprocessing
+    import signal
+    import sys
+    from unittest.mock import MagicMock
+    import uvicorn
+    from behive import cli
+
+    process, before = MagicMock(), signal.getsignal(signal.SIGTERM)
+    process.return_value.is_alive.return_value = True
+    process.return_value.join.side_effect = [KeyboardInterrupt, None]
+    monkeypatch.setenv("BEHIVE_ENV_FILE", str(tmp_path / "none"))
+    monkeypatch.setattr(cli, "_check_env", lambda: None)
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
+    monkeypatch.setattr(multiprocessing, "Process", process)
+    monkeypatch.setattr(sys, "argv", ["behive", "serve"])
+    with pytest.raises(KeyboardInterrupt):
+        cli.main()
+    process.return_value.kill.assert_called_once_with()
+    assert signal.getsignal(signal.SIGTERM) is before
+
+
+@pytest.mark.parametrize("value,url", [("::1", "http://[::1]:8091/research"), ("0.0.0.0", "http://127.0.0.1:8091/research")])
+def test_a_standalone_mcp_server_accepts_a_plain_address(monkeypatch, value, url):
+    import httpx
+    from behive import mcp_server
+    seen = []
+
+    async def post(self, target, **kwargs):
+        seen.append(target)
+        return httpx.Response(200, json={})
+    monkeypatch.setenv("BEHIVE_API_HOST", value)
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    asyncio.run(mcp_server._tool_research(1, {"query": "q"}))
+    assert seen == [url]

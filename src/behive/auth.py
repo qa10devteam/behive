@@ -163,9 +163,14 @@ def local_api_host(bind_host: str) -> str:
     """The address, ready for a URL, at which a process on this machine reaches a server bound
     to ``bind_host``. The key is sent there, so it is never a guess: only the wildcard
     addresses are replaced, by the loopback address of the same family."""
-    host = (bind_host or "").strip().strip("[]")
-    host = {"": "127.0.0.1", "0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
-    return f"[{host}]" if ":" in host else host
+    host = (bind_host or "").strip().strip("[]") or "0.0.0.0"
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host         # a host name
+    if address.is_unspecified:
+        host = "127.0.0.1" if address.version == 4 else "::1"
+    return f"[{host}]" if address.version == 6 else host
 
 
 def is_loopback_host(host: str) -> bool:

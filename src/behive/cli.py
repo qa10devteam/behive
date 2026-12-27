@@ -24,23 +24,30 @@ _KEY_ENV_VARS = ("BEHIVE_API_KEY", "BEHIVE_AUTH_TOKEN")
 def _load_runtime_env() -> None:
     """Load this account's runtime config without overriding explicit environment.
 
-    A blank API key counts as not set (behive.auth), so it does not hide the key in the file.
+    A blank API key counts as not set (behive.auth), so it does not hide the key in the file; a
+    key set in the environment under either name wins over both names in the file.
     """
     path = os.environ.get("BEHIVE_ENV_FILE") or os.path.expanduser("~/.behive_runtime.env")
     if not os.path.isfile(path):
         return
+    key_in_environment = any(os.environ.get(name, "").strip() for name in _KEY_ENV_VARS)
     with open(path, encoding="utf-8") as fh:
         for line in fh:
             line = line.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, val = line.split("=", 1)
-            key = key.strip()
-            if key.startswith("export "):
-                key = key[len("export "):].strip()
-            val = val.strip().strip('"').strip("'")
-            blank_key = key in _KEY_ENV_VARS and not os.environ.get(key, "").strip()
-            if key and (key not in os.environ or blank_key):
+            words = key.split()
+            key = words[-1] if words and (len(words) == 1 or words[0] == "export") else ""
+            val = val.strip()
+            if key in _KEY_ENV_VARS and val[:1] not in ("'", '"'):
+                # `KEY=   # a comment` must not turn a public comment into the key.
+                val = "" if val.startswith("#") else val.split(" #", 1)[0].split("\t#", 1)[0].strip()
+            val = val.strip('"').strip("'")
+            if key in _KEY_ENV_VARS:
+                if not key_in_environment:
+                    os.environ[key] = val
+            elif key and key not in os.environ:
                 os.environ[key] = val
 
 
@@ -254,13 +261,16 @@ def cmd_serve(args):
     except KeyboardInterrupt:
         print("\n\033[33m🐝 BeHive stopped.\033[0m")
     finally:
-        mcp_proc.terminate()
-        mcp_proc.join(timeout=5)
-        if mcp_proc.is_alive():     # a request that hangs on the database would keep it alive
-            mcp_proc.kill()
-        for number, handler in previous.items():
-            if handler is not None:
-                signal.signal(number, handler)
+        try:
+            mcp_proc.terminate()
+            mcp_proc.join(timeout=5)
+        finally:                        # also when a second signal interrupts the wait
+            if mcp_proc.is_alive():     # a request that hangs on the database would keep it alive
+                mcp_proc.kill()
+                mcp_proc.join(timeout=2)
+            for number, handler in previous.items():
+                if handler is not None:
+                    signal.signal(number, handler)
 
 
 def _exit_with_parent() -> None:

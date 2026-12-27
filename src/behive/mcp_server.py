@@ -2,7 +2,7 @@
 
 import os
 from behive import __version__ as BEHIVE_VERSION
-from behive.auth import ApiKeyMiddleware, add_cors, outbound_headers, verify_auth
+from behive.auth import ApiKeyMiddleware, add_cors, local_api_host, outbound_headers, verify_auth
 from behive.hygiene import SQL_CLAIM_NOT_BLOB, SQL_USEFUL_CLAIM, is_structured_blob, mission_reason, sql_report_present
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel
@@ -157,8 +157,8 @@ async def _tool_research(req_id, args):
             body[name] = args[name]
 
     import httpx
-    api_host = os.environ.get("BEHIVE_API_HOST") or "127.0.0.1"
-    api_port = os.environ.get("BEHIVE_API_PORT") or "8091"
+    api_host = local_api_host(os.environ.get("BEHIVE_API_HOST", ""))
+    api_port = os.environ.get("BEHIVE_API_PORT", "").strip() or "8091"
     try:
         # The API asks for the same key as this server: pass the configured one on. The call
         # stays on this machine, so proxy settings from the environment are not applied to it.
