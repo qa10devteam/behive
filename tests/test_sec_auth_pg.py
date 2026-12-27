@@ -28,14 +28,23 @@ MISSION = "m_secauth"
 
 LAUNCHER = """
 import sys
-import behive.server as server
+import uvicorn
+
+_uvicorn_run = uvicorn.run
 
 
 async def _no_pipeline(mission_id, topic, depth, scale=30):
     print("PIPELINE-STAND-IN", mission_id, flush=True)
 
 
-server._run_pipeline = _no_pipeline
+def _run(app, **kwargs):
+    if app == "behive.server:app":            # the API process, after the MCP subprocess was started
+        import behive.server as server
+        server._run_pipeline = _no_pipeline
+    return _uvicorn_run(app, **kwargs)
+
+
+uvicorn.run = _run
 from behive.cli import main
 sys.argv = ["behive", "serve"] + sys.argv[1:]
 main()
@@ -231,3 +240,26 @@ def test_research_topic_reaches_the_api_only_with_the_key(served):
                                {"Authorization": "Bearer " + KEY})
     assert status == 200 and json.loads(body)["result"]["isError"] is True, body
     assert served.missions() == after
+
+
+def _port_closed(port, seconds=20):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+        except OSError:
+            return True
+        time.sleep(0.2)
+    return False
+
+
+@pytest.mark.parametrize("how", ["SIGTERM", "SIGKILL"])
+def test_a_stopped_serve_leaves_no_mcp_server_behind(served, how):
+    """Only the `behive serve` process gets the signal (as from `kill` or a supervisor). Its
+    MCP subprocess must stop too: left behind it would keep the port and keep answering with
+    the old key and settings after a restart. SIGKILL: the parent cannot clean up (Linux)."""
+    assert _http(served.mcp, {"jsonrpc": "2.0", "id": 1, "method": "initialize"}, {"X-API-Key": KEY})[0] == 200
+    os.kill(served.proc.pid, getattr(signal, how))
+    served.proc.wait(30)
+    assert _port_closed(served.api_port)
+    assert _port_closed(served.mcp_port), "the MCP server outlived behive serve (%s)" % how

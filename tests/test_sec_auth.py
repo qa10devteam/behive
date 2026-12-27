@@ -807,6 +807,38 @@ def test_serve_tells_the_mcp_process_the_api_port(monkeypatch, capsys, tmp_path)
     assert os.environ["BEHIVE_API_PORT"] == "18091"
 
 
+def test_serve_stopped_by_sigterm_stops_its_mcp_process(monkeypatch, capsys, tmp_path):
+    """uvicorn shuts down on SIGTERM and then delivers the signal again; `behive serve` must
+    still reach the point where it stops the MCP subprocess (the real processes are checked
+    in test_sec_auth_pg.py)."""
+    import multiprocessing
+    import signal
+    import uvicorn
+    from behive import cli
+
+    delivered = []
+    outer = signal.signal(signal.SIGTERM, lambda signum, frame: delivered.append(signum))   # keeps pytest alive
+    try:
+        monkeypatch.setenv("BEHIVE_ENV_FILE", str(tmp_path / "no-such-env-file"))
+        monkeypatch.setattr(cli, "_check_env", lambda: None)
+        process = MagicMock()
+        monkeypatch.setattr(multiprocessing, "Process", process)
+        monkeypatch.setattr(uvicorn, "run", lambda *a, **k: signal.raise_signal(signal.SIGTERM))
+        monkeypatch.setattr(sys, "argv", ["behive", "serve"])
+        try:
+            cli.main()
+            exited = None
+        except SystemExit as stop:
+            exited = stop.code
+        assert delivered == [], "SIGTERM was not handled by behive serve"
+        assert exited == 0
+        process.return_value.terminate.assert_called_once_with()
+        signal.raise_signal(signal.SIGTERM)                                # the handler in place before is back
+        assert delivered == [signal.SIGTERM]
+    finally:
+        signal.signal(signal.SIGTERM, outer)
+
+
 # ─── Compose and the image ────────────────────────────────────────────────────
 
 def _compose_services():

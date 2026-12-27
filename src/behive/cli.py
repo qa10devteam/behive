@@ -212,6 +212,20 @@ def cmd_serve(args):
     )
     mcp_proc.start()
 
+    # A stopped `behive serve` must not leave its MCP server behind (it would keep answering
+    # with the old key and settings and keep the port). uvicorn shuts down on SIGTERM and then
+    # re-delivers the signal: turn that into a normal exit so the `finally` below runs.
+    import signal
+
+    def _exit_on_sigterm(signum, frame):
+        raise SystemExit(0)
+
+    previous_sigterm = None
+    try:
+        previous_sigterm = signal.signal(signal.SIGTERM, _exit_on_sigterm)
+    except ValueError:      # not the main thread
+        pass
+
     # Start API in main process (uvicorn)
     try:
         import uvicorn
@@ -227,11 +241,31 @@ def cmd_serve(args):
         print("\n\033[33m🐝 BeHive stopped.\033[0m")
     finally:
         mcp_proc.terminate()
+        if previous_sigterm is not None:
+            signal.signal(signal.SIGTERM, previous_sigterm)
+
+
+def _exit_with_parent() -> None:
+    """In the MCP subprocess on Linux: let the kernel stop it when `behive serve` dies,
+    also when that process is killed and cannot clean up."""
+    import multiprocessing
+    parent = multiprocessing.parent_process()
+    if parent is None or not sys.platform.startswith("linux"):
+        return
+    try:
+        import ctypes
+        import signal
+        ctypes.CDLL(None).prctl(1, int(signal.SIGTERM))    # PR_SET_PDEATHSIG
+    except Exception:
+        return
+    if os.getppid() != parent.pid:      # the parent died before the request took effect
+        raise SystemExit(0)
 
 
 def _run_mcp_server(host: str, port: int, api_port: Optional[int] = None):
     """Run MCP server in subprocess."""
     import uvicorn
+    _exit_with_parent()
     if api_port is not None:
         # research_topic calls the API of this `behive serve` on loopback, with the key.
         os.environ.setdefault("BEHIVE_API_PORT", str(api_port))
