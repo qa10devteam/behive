@@ -99,7 +99,7 @@ Environment variables:
 - `BEHIVE_DB_URL` — PostgreSQL connection string
 - `BEHIVE_MAX_CONCURRENT` — max parallel missions (default: 3)
 - `BEHIVE_PHASE_TIMEOUT` — per-phase timeout in seconds (default: 600)
-- `BEHIVE_SEARCH_BACKEND` — preferred search backend
+- `BEHIVE_API_KEY` — when set, every API and MCP request needs it (`Authorization: Bearer <key>` or `X-API-Key`); only `/health` and the API schema pages stay open
 
 ## Use Cases
 

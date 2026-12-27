@@ -3,7 +3,7 @@
 Accepts a brand/company name, queries the configured LLM asking "what do you know
 about X?", analyzes the response for depth/accuracy, and returns a visibility score.
 
-This is a zero-auth public endpoint designed as a lead magnet.
+Designed as a public lead magnet: it is open only on a server without an API key (behive.auth).
 """
 
 import os
@@ -58,7 +58,7 @@ async def check_brand_visibility(req: BrandCheckRequest):
     """
     Check how visible a brand is to the configured BeHive model (BEHIVE_MODEL).
     Not ChatGPT/Claude unless that model is configured.
-    Free tool — no API key required. Rate limited.
+    Free tool, rate limited. Needs the API key like every other route when the server has one.
     """
     from fastapi import Request as _Req
     # Rate limiting would use request.client.host in production
