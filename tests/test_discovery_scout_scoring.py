@@ -75,7 +75,7 @@ def test_authority_is_modest_and_specific_to_topic_intent(private_scout, topic, 
     ('Dostawcy systemów WMS i telemetrii zbiorników w Polsce', []),
     ('Acme Logistics dostawcy telemetrii', []),  # sentence-initial title case is not an entity declaration
     ('Systemy. Acme Logistics oferta', []),
-    ('Analiza oferty Lech-Pol Gniezno i wdrożeń', ['Lech-Pol Gniezno']),
+    ('Analiza oferty Abc-Pol Gniezno i wdrożeń', ['Abc-Pol Gniezno']),
     ('Compare vendors Acme Logistics and Beta Systems suppliers', ['Acme Logistics', 'Beta Systems']),
     ('"FuelPrime" dostawcy systemów monitorowania', ['FuelPrime']),
     ('Oferta „Łódź Systems” dla dostawców', ['Łódź Systems']),

@@ -11,7 +11,7 @@
 
 **Do NOT open a public issue for security vulnerabilities.**
 
-Email: **security@qa10.io**
+Email: **hello@qa10.io** (put "Security" in the subject)
 
 Response time:
 - Acknowledgment: 24 hours
