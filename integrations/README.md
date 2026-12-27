@@ -25,7 +25,22 @@ mcp_servers:
   behive:
     url: http://localhost:8090/mcp
     transport: streamable-http
+    # only when the BeHive server has an API key (BEHIVE_API_KEY):
+    # headers:
+    #   Authorization: "Bearer <key>"
 ```
+
+## API key
+
+A self-hosted BeHive listens on `127.0.0.1` and has no key by default. When the server is
+started with `BEHIVE_API_KEY`, every request to the API (port 8091, except `GET /health`) and
+every request to the MCP server (port 8090, `initialize` and `tools/list` included) must send
+`Authorization: Bearer <key>` or `X-API-Key: <key>`; without it the answer is HTTP 401.
+
+- MCP clients: add the header in the client's settings for the server, as in the examples on
+  this page. A client that cannot set request headers cannot use a server that has a key.
+- REST (curl in the skills): export `BEHIVE_API_KEY` where the agent runs and add
+  `-H "Authorization: Bearer $BEHIVE_API_KEY"` to each call.
 
 ## OpenClaw
 
@@ -60,11 +75,16 @@ Add to your Claude Desktop config (`~/Library/Application Support/Claude/claude_
 }
 ```
 
+If the server has an API key, the client must send `Authorization: Bearer <key>` with every
+request (see [API key](#api-key)). Where the client has a header setting for a URL server it
+looks like `"headers": { "Authorization": "Bearer <key>" }` in the `behive` entry; a client
+without one needs a local bridge that can set request headers.
+
 Restart Claude Desktop. BeHive tools appear automatically.
 
 ## Cursor / Windsurf / Any MCP Client
 
-Add the MCP server URL `http://localhost:8090/mcp` (Streamable HTTP transport) in your editor's MCP settings.
+Add the MCP server URL `http://localhost:8090/mcp` (Streamable HTTP transport) in your editor's MCP settings. If the server has an API key, also set the request header `Authorization: Bearer <key>` there.
 
 ## n8n
 

@@ -53,7 +53,23 @@ mcp_servers:
   behive:
     url: http://localhost:8090/mcp
     transport: streamable-http
+    # only when the BeHive server has an API key (BEHIVE_API_KEY):
+    # headers:
+    #   Authorization: "Bearer <key>"
 ```
+
+### API key
+
+If the BeHive server was started with `BEHIVE_API_KEY`, every request except `GET /health`
+needs the key, on the REST API and on MCP; without it the answer is HTTP 401
+(`{"detail": "Invalid or missing API key"}`). For the curl calls below, export
+`BEHIVE_API_KEY` in the terminal environment and add this header to each call:
+
+```bash
+-H "Authorization: Bearer $BEHIVE_API_KEY"
+```
+
+Never print the key or put it in a report. A server without a key needs no header.
 
 ## Quick Research (MCP)
 
@@ -166,6 +182,7 @@ curl -s http://localhost:8091/intelligence/stats | jq .
 3. **Not waiting for completion** — Missions are async. Always poll or stream until `status=done`.
 4. **Confusing mission_id formats** — IDs look like `hive_1785227949_815112`. Copy exactly from the start response.
 5. **Expecting real-time results** — Even scale 15 takes 2-3 minutes. Set user expectations.
+6. **HTTP 401 `Invalid or missing API key`** — The server has an API key. Send `Authorization: Bearer $BEHIVE_API_KEY` with every REST call and set the same header for the MCP server (see Prerequisites).
 
 ## Benchmarks (real, honest)
 

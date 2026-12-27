@@ -131,6 +131,9 @@ docker compose up -d
 # MCP → http://localhost:8090/mcp
 ```
 
+Every port is published on `127.0.0.1` only. To let other machines reach the API and MCP
+ports, set `BEHIVE_API_KEY` and `BEHIVE_BIND=0.0.0.0` in `.env` (see [SECURITY.md](SECURITY.md)).
+
 ### Option C: Full production (PostgreSQL + GPU)
 
 ```bash
@@ -139,6 +142,19 @@ export BEHIVE_DB_URL=postgresql://user:pass@localhost:5432/behive
 export ANTHROPIC_API_KEY=***
 behive serve
 ```
+
+`behive serve` listens on `127.0.0.1` (API 8091, MCP 8090). Before you start it on another
+address (`behive serve --host 0.0.0.0`) or put it behind a reverse proxy, set an API key:
+
+```bash
+export BEHIVE_API_KEY=$(openssl rand -hex 32)
+```
+
+With a key set, every request to the API and to the MCP server needs
+`Authorization: Bearer <key>` or `X-API-Key: <key>`; only `GET /health` and the API schema
+pages (`/docs`, `/redoc`, `/openapi.json`) stay open. Without a key everything is open,
+which is fine on `127.0.0.1` only. Details, CORS (`BEHIVE_CORS_ORIGINS`, empty by default)
+and the rate limit behind a proxy (`FORWARDED_ALLOW_IPS`): [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -284,6 +300,11 @@ curl http://localhost:8091/research/{mission_id}/report
 # Search knowledge base
 curl "http://localhost:8091/search?q=quantum+supremacy&limit=20"
 ```
+
+If the server has an API key (`BEHIVE_API_KEY`), every request except `GET /health` needs it:
+add `-H "Authorization: Bearer $BEHIVE_API_KEY"` (or `-H "X-API-Key: $BEHIVE_API_KEY"`) to the
+calls above, and give your MCP client the same header for `http://localhost:8090/mcp`. Without
+the header the answer is HTTP 401. See [SECURITY.md](SECURITY.md).
 
 Reasoning effort is optional. `POST /research` and the MCP tool `research_topic` accept
 `reasoning_effort` (the whole mission) and `synthesis_effort` (the report synthesis only),

@@ -30,7 +30,6 @@ def _get_semaphore() -> asyncio.Semaphore:
     if _mission_semaphore is None:
         _mission_semaphore = asyncio.Semaphore(_MAX_CONCURRENT_MISSIONS)
     return _mission_semaphore
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -92,18 +91,9 @@ def get_db():
 
 # ─── Auth ─────────────────────────────────────────────────────────────────────
 
-def verify_auth(request: Request):
-    """Check API key if BEHIVE_API_KEY is set."""
-    api_key = os.environ.get("BEHIVE_API_KEY")
-    if not api_key:
-        return  # No auth required
-    auth = request.headers.get("Authorization", "")
-    if auth == f"Bearer {api_key}":
-        return
-    # Also check X-API-Key header
-    if request.headers.get("X-API-Key") == api_key:
-        return
-    raise HTTPException(401, "Invalid or missing API key")
+# The check lives in behive.auth (shared with the MCP server) and is attached to the whole
+# app below: every route except auth.OPEN_PATHS needs the key when one is configured.
+from behive.auth import ApiKeyMiddleware, add_cors, verify_auth  # noqa: E402,F401  (verify_auth: public name)
 
 
 # ─── Rate Limiting ────────────────────────────────────────────────────────────
@@ -162,15 +152,12 @@ app = FastAPI(
     description="Deep research with structured knowledge extraction",
     version=BEHIVE_VERSION,
     lifespan=lifespan,
+    dependencies=[Depends(verify_auth)],
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=os.environ.get("BEHIVE_CORS_ORIGINS", "*").split(","),
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Middleware order, outermost first: CORS (added last, below security_middleware), rate limit
+# and security headers, API key.
+app.add_middleware(ApiKeyMiddleware)
 
 # ─── Free Tools Routers ──────────────────────────────────────────────────────
 try:
@@ -290,7 +277,10 @@ def _resume_queued_missions() -> list[str]:
 
 @app.middleware("http")
 async def security_middleware(request: Request, call_next):
-    client_ip = request.headers.get("X-Forwarded-For", request.client.host if request.client else "unknown")
+    # The peer address only. uvicorn has already replaced it with the X-Forwarded-For client
+    # when the peer is a proxy listed in FORWARDED_ALLOW_IPS (default 127.0.0.1); the header
+    # itself is never read here, so a caller cannot pick its own rate-limit bucket.
+    client_ip = request.client.host if request.client else "unknown"
     if not _rate_limiter.is_allowed(client_ip):
         return JSONResponse(status_code=429, content={"detail": "Too many requests. Max 60/min."}, headers={"Retry-After": "60"})
     if request.url.path == "/research" and request.method == "POST":
@@ -303,6 +293,10 @@ async def security_middleware(request: Request, call_next):
     response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     return response
+
+
+# CORS from BEHIVE_CORS_ORIGINS (default: no cross-origin grant). Added last = outermost.
+add_cors(app)
 
 
 # ─── Models ───────────────────────────────────────────────────────────────────
@@ -440,7 +434,7 @@ async def byok_status():
 
 # ─── 2. Start Research ────────────────────────────────────────────────────────
 
-@app.post("/research", dependencies=[Depends(verify_auth)])
+@app.post("/research")
 async def start_research(req: ResearchRequest):
     """Start a new research mission. Returns job_id for polling."""
     if not req.effective_query:

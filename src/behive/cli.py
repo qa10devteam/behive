@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import os
 import sys
+from typing import Optional
 
 
 def _install_compat():
@@ -44,7 +45,8 @@ def main():
 
     # ─── serve ────────────────────────────────────────────────────────────
     serve_p = sub.add_parser("serve", help="Start BeHive API + MCP server")
-    serve_p.add_argument("--host", default="0.0.0.0", help="Bind host (default: 0.0.0.0)")
+    serve_p.add_argument("--host", default="127.0.0.1",
+                         help="Bind host (default: 127.0.0.1; set BEHIVE_API_KEY before using another address)")
     serve_p.add_argument("--port", type=int, default=8091, help="API port (default: 8091)")
     serve_p.add_argument("--mcp-port", type=int, default=8090, help="MCP port (default: 8090)")
     serve_p.add_argument("--workers", type=int, default=1, help="Uvicorn workers")
@@ -196,10 +198,16 @@ def cmd_serve(args):
   \033[2mPress Ctrl+C to stop\033[0m
 """)
 
+    # Reachable from other machines without a key: start, but say so once.
+    from behive.auth import open_bind_warning
+    warning = open_bind_warning(args.host)
+    if warning:
+        print(f"\033[31m  {warning}\033[0m\n", file=sys.stderr, flush=True)
+
     # Start MCP in a subprocess
     mcp_proc = multiprocessing.Process(
         target=_run_mcp_server,
-        args=(args.host, args.mcp_port),
+        args=(args.host, args.mcp_port, args.port),
         daemon=True,
     )
     mcp_proc.start()
@@ -221,9 +229,12 @@ def cmd_serve(args):
         mcp_proc.terminate()
 
 
-def _run_mcp_server(host: str, port: int):
+def _run_mcp_server(host: str, port: int, api_port: Optional[int] = None):
     """Run MCP server in subprocess."""
     import uvicorn
+    if api_port is not None:
+        # research_topic calls the API of this `behive serve` on loopback, with the key.
+        os.environ.setdefault("BEHIVE_API_PORT", str(api_port))
     uvicorn.run(
         "behive.mcp_server:app",
         host=host,

@@ -2,6 +2,25 @@
 
 All notable changes to BeHive are documented here.
 
+## [Unreleased]
+
+### Security
+- With an API key set (`BEHIVE_API_KEY`), every route of the API except `GET /health` and every call to the MCP server (`/mcp`, `initialize` and `tools/list` included) needs the key; before, only `POST /research` asked for it. The check is attached to both apps as a whole, so a route added later is covered by default. The generated schema pages `/docs`, `/redoc` and `/openapi.json` stay open. The answer without the key is the same `401 {"detail": "Invalid or missing API key"}`
+- `BEHIVE_AUTH_TOKEN` (the name `.env.example` documented) is read when `BEHIVE_API_KEY` is empty. An empty or whitespace-only value counts as not set. The key is accepted as `Authorization: Bearer <key>` or `X-API-Key: <key>` and compared in constant time
+- The MCP tool `research_topic` passes the configured key to the API (with a key set it could not start a mission before), and an API refusal is returned as an error result (`isError: true`)
+- `behive serve` listens on `127.0.0.1` by default (was `0.0.0.0`). Started on another address without a key it prints a warning that names `BEHIVE_API_KEY`
+- `docker-compose.yml` publishes every port on `127.0.0.1` (the API and MCP ports can be opened with `BEHIVE_BIND`; the PostgreSQL, Neo4j and Qdrant ports cannot) and passes `BEHIVE_API_KEY`, `BEHIVE_AUTH_TOKEN`, `BEHIVE_CORS_ORIGINS` and `FORWARDED_ALLOW_IPS` to the container; before, a key set in `.env` never reached the server
+- CORS comes from one variable, `BEHIVE_CORS_ORIGINS`, for both servers and is empty by default: no origin is allowed (before: any origin, on the API with credentials). `*` works only when set explicitly and never with credentials
+- The rate limit counts by the peer address and no longer reads `X-Forwarded-For` itself; the header is honoured only from proxies listed in `FORWARDED_ALLOW_IPS` (uvicorn, default `127.0.0.1`)
+
+### Upgrade notes
+- If you run with `BEHIVE_API_KEY`: reads now need the key as well. Add `Authorization: Bearer <key>` (or `X-API-Key`) to every REST call except `GET /health`, and to the configuration of every MCP client (`"headers"` of the server entry). A browser `EventSource` cannot send the header; read `/research/{id}/events` with `fetch`
+- If other machines reach `behive serve` directly: start it with `--host 0.0.0.0` (or the address you need) and set `BEHIVE_API_KEY`. The Docker image still listens on every interface inside the container
+- Docker Compose: the API, MCP and database ports are no longer reachable from other machines. Set `BEHIVE_BIND=0.0.0.0` (and `BEHIVE_API_KEY`) in `.env` to publish the API and MCP ports again; reach the databases through the Compose network or an SSH tunnel. The default database passwords are unchanged: set `POSTGRES_PASSWORD` and `NEO4J_PASSWORD` yourself
+- If a browser front end on another origin calls BeHive: list its origin in `BEHIVE_CORS_ORIGINS`; the default no longer allows any origin
+- If BeHive runs behind a reverse proxy that is not on `127.0.0.1` (for example a proxy on the host in front of the Compose container): add the proxy's address to `FORWARDED_ALLOW_IPS`, otherwise all its clients share one rate limit
+- Without a key every route still answers without one, as before; what changes for such an installation is the listen address, the CORS default and the published Compose ports, as listed above
+
 ## [0.8.1] — 2026-12-11
 
 ### Added

@@ -2,15 +2,23 @@
 #
 # cp .env.example .env && docker compose up -d
 # Full: docker compose --profile full up -d
+#
+# Every published port is bound to 127.0.0.1: Docker-published ports are not filtered by
+# host firewalls such as ufw. The API and MCP ports can be opened on purpose with
+# BEHIVE_BIND (set BEHIVE_API_KEY first); the database ports have no such switch.
 
 services:
   behive:
     build: .
     container_name: behive-api
     ports:
-      - "${BEHIVE_PORT:-8091}:8091"
-      - "${BEHIVE_MCP_PORT:-8090}:8090"
+      - "${BEHIVE_BIND:-127.0.0.1}:${BEHIVE_PORT:-8091}:8091"
+      - "${BEHIVE_BIND:-127.0.0.1}:${BEHIVE_MCP_PORT:-8090}:8090"
     environment:
+      - BEHIVE_API_KEY=${BEHIVE_API_KEY:-}
+      - BEHIVE_AUTH_TOKEN=${BEHIVE_AUTH_TOKEN:-}
+      - BEHIVE_CORS_ORIGINS=${BEHIVE_CORS_ORIGINS:-}
+      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
       - BEHIVE_DB_URL=postgresql://behive:${POSTGRES_PASSWORD:-behive2026}@postgres:5432/behive
       - HIVE_PG_HOST=postgres
       - HIVE_PG_PORT=5432
@@ -53,7 +61,7 @@ services:
       - postgres-data:/var/lib/postgresql/data
       - ./docker/init-db.sql:/docker-entrypoint-initdb.d/01-init.sql
     ports:
-      - "${POSTGRES_PORT:-5433}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U behive -d behive"]
@@ -70,8 +78,8 @@ services:
     volumes:
       - neo4j-data:/data
     ports:
-      - "${NEO4J_HTTP_PORT:-7474}:7474"
-      - "${NEO4J_BOLT_PORT:-7687}:7687"
+      - "127.0.0.1:${NEO4J_HTTP_PORT:-7474}:7474"
+      - "127.0.0.1:${NEO4J_BOLT_PORT:-7687}:7687"
     restart: unless-stopped
     profiles:
       - full
@@ -82,7 +90,7 @@ services:
     volumes:
       - qdrant-data:/qdrant/storage
     ports:
-      - "${QDRANT_PORT:-6333}:6333"
+      - "127.0.0.1:${QDRANT_PORT:-6333}:6333"
     restart: unless-stopped
     profiles:
       - full

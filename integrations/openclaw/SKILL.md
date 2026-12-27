@@ -22,6 +22,19 @@ docker compose up -d
 
 Verify: `curl http://localhost:8091/health`
 
+### API key
+
+If the BeHive server was started with `BEHIVE_API_KEY`, every request except `GET /health`
+needs the key; without it the answer is HTTP 401 (`{"detail": "Invalid or missing API key"}`).
+Export `BEHIVE_API_KEY` where the agent runs and add this header to each curl call below:
+
+```bash
+-H "Authorization: Bearer $BEHIVE_API_KEY"
+```
+
+Never print the key. A server without a key (the default, reachable on 127.0.0.1 only) needs
+no header.
+
 ## Operations
 
 ### 1. Start Research Mission
@@ -115,6 +128,7 @@ Claims are structured JSON with:
 - Missions are async — always poll until `done` before fetching report
 - Scale 30 is the default — only increase if user explicitly asks for deeper research
 - If health check fails, inform user that BeHive is not running
+- If a call returns HTTP 401, the server has an API key: send `Authorization: Bearer $BEHIVE_API_KEY` (see API key above)
 - Report mission duration and claim count to user after completion
 
 ## Example Workflow

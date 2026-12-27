@@ -54,9 +54,9 @@ HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
 EXPOSE 8091 8090
 
 ENV BEHIVE_DATA_DIR=/data \
-    BEHIVE_HOST=0.0.0.0 \
-    BEHIVE_PORT=8091 \
-    BEHIVE_MCP_PORT=8090 \
     PYTHONUNBUFFERED=1
 
+# Inside the container the servers listen on every interface so that the published ports
+# work; who can reach them is decided by the port mapping (docker-compose.yml publishes on
+# 127.0.0.1). Set BEHIVE_API_KEY before publishing them on another address.
 CMD ["behive", "serve", "--host", "0.0.0.0", "--port", "8091", "--mcp-port", "8090"]

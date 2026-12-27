@@ -2,24 +2,23 @@
 
 import os
 from behive import __version__ as BEHIVE_VERSION
+from behive.auth import ApiKeyMiddleware, add_cors, outbound_headers, verify_auth
 from behive.hygiene import SQL_CLAIM_NOT_BLOB, SQL_USEFUL_CLAIM, is_structured_blob, mission_reason, sql_report_present
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Depends, FastAPI
 from pydantic import BaseModel
 from typing import Optional
 
 
-app = FastAPI(title="BeHive MCP", version=BEHIVE_VERSION)
+# The same key as the API (behive.auth): with a key configured every call to /mcp needs it,
+# `initialize` and `tools/list` included.
+app = FastAPI(title="BeHive MCP", version=BEHIVE_VERSION, dependencies=[Depends(verify_auth)])
 
 # Alias for user convenience: `from behive.mcp_server import mcp`
 mcp = app
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Outermost last: API key, then CORS from BEHIVE_CORS_ORIGINS (default: no cross-origin grant).
+app.add_middleware(ApiKeyMiddleware)
+add_cors(app)
 
 
 def get_db():
@@ -160,14 +159,19 @@ async def _tool_research(req_id, args):
     import httpx
     api_port = os.environ.get("BEHIVE_API_PORT", "8091")
     try:
-        async with httpx.AsyncClient() as client:
+        # The API asks for the same key as this server: pass the configured one on. The call
+        # is loopback-only, so proxy settings from the environment are not applied to it.
+        async with httpx.AsyncClient(headers=outbound_headers(), trust_env=False) as client:
             resp = await client.post(
                 f"http://127.0.0.1:{api_port}/research",
                 json=body,
                 timeout=30,
             )
             data = resp.json()
-            return _tool_result(req_id, str(data))
+            # A refusal by the API (401, 422, 429, 5xx) is an error result, not a started mission.
+            status = getattr(resp, "status_code", None)
+            refused = isinstance(status, int) and status >= 400
+            return _tool_result(req_id, str(data), refused)
     except Exception as e:
         return _tool_result(req_id, f"Error starting research: {e}", True)
 

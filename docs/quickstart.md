@@ -92,6 +92,14 @@ Start the server:
 behive serve
 ```
 
+It listens on `127.0.0.1` only: API on port 8091, MCP on port 8090. To use another address
+(`behive serve --host 0.0.0.0`), set an API key first, for example
+`export BEHIVE_API_KEY=$(openssl rand -hex 32)`. With a key set, every request except
+`GET /health` (and the schema pages `/docs`, `/redoc`, `/openapi.json`) must send
+`Authorization: Bearer <key>` or `X-API-Key: <key>`, otherwise the answer is HTTP 401; add
+`-H "Authorization: Bearer $BEHIVE_API_KEY"` to the calls below. Without a key everything
+is open. Started on another address without a key, the server prints a warning.
+
 Then make requests:
 ```bash
 # Start a research mission
@@ -224,6 +232,21 @@ BeHive exposes an MCP server on port 8090:
 }
 ```
 
+If the server has an API key (`BEHIVE_API_KEY`), the MCP client must send it with every
+request, `initialize` included, as `Authorization: Bearer <key>` or `X-API-Key: <key>`. The
+setting depends on the client; where it follows the format above it is usually:
+
+```json
+{
+  "mcpServers": {
+    "behive": {
+      "url": "http://localhost:8090/mcp",
+      "headers": { "Authorization": "Bearer <key>" }
+    }
+  }
+}
+```
+
 Available tools: `research_topic`, `mission_status`, `get_report`, `search_knowledge`, `list_missions`.
 
 ## Configuration
@@ -247,6 +270,9 @@ behive config --preset balanced
 |----------|-------------|---------|
 | `BEHIVE_DB_URL` | PostgreSQL connection string | `postgresql://behive:behive@localhost:5432/behive` |
 | `BEHIVE_MODEL` | Default LLM model | Auto-detect from API key |
+| `BEHIVE_API_KEY` | API key for the API and the MCP server; when set, every request except `GET /health` needs it (`BEHIVE_AUTH_TOKEN` is read when this one is empty) | empty: no key, everything open |
+| `BEHIVE_CORS_ORIGINS` | Browser origins allowed to call the API and the MCP server (comma separated; `*` = any origin, without credentials) | empty: none |
+| `FORWARDED_ALLOW_IPS` | Reverse proxies whose `X-Forwarded-For` is trusted for the per-client rate limit (read by uvicorn) | `127.0.0.1` |
 | `BEHIVE_MAX_CONCURRENT` | Max simultaneous missions | `3` |
 | `BEHIVE_PHASE_TIMEOUT` | Per-phase timeout (seconds) | `600` |
 | `BEHIVE_SCOUT_TIMEOUT` | Scout phase timeout | `300` |
@@ -274,6 +300,12 @@ docker compose up -d
 ```
 
 This starts PostgreSQL, BeHive server, and optional Neo4j/Qdrant.
+
+Every port is published on `127.0.0.1` only. Compose passes `BEHIVE_API_KEY` and
+`BEHIVE_CORS_ORIGINS` from `.env` to the container. To publish the API and MCP ports on
+another address, set `BEHIVE_API_KEY` and then `BEHIVE_BIND` (for example `0.0.0.0`) in
+`.env`; the database ports always stay on `127.0.0.1`. Set `POSTGRES_PASSWORD` and
+`NEO4J_PASSWORD` before the first start: the defaults in `docker-compose.yml` are public.
 
 ## Troubleshooting
 

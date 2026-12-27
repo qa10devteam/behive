@@ -29,7 +29,9 @@ class BeHiveClient:
         db_url: Optional[str] = None,
     ):
         self.api_url = api_url or os.environ.get("BEHIVE_API_URL")
-        self.api_key = api_key or os.environ.get("BEHIVE_API_KEY")
+        # Same key and fallback name as the server (behive.auth): BEHIVE_API_KEY, else BEHIVE_AUTH_TOKEN.
+        from behive.auth import configured_key
+        self.api_key = api_key or configured_key() or None
         self.db_url = db_url or os.environ.get("BEHIVE_DB_URL")
         self._backend = self._detect_backend()
     
