@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---------|-----------|
-| 0.8.x   | ✅ Active |
-| < 0.8   | ❌ Upgrade |
+| 0.9.x   | ✅ Active |
+| < 0.9   | ❌ Upgrade |
 
 ## Reporting a Vulnerability
 

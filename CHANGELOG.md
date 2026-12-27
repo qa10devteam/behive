@@ -2,7 +2,7 @@
 
 All notable changes to BeHive are documented here.
 
-## [Unreleased]
+## [0.9.0] — 2026-12-27
 
 ### Security
 - With an API key set (`BEHIVE_API_KEY`), every route of the API except `GET /health` and every call to the MCP server (`/mcp`, `initialize` and `tools/list` included) needs the key; before, only `POST /research` asked for it. The check is attached to both apps as a whole, so a route added later is covered by default. The generated schema pages `/docs`, `/redoc` and `/openapi.json` stay open. The answer without the key is the same `401 {"detail": "Invalid or missing API key"}`
