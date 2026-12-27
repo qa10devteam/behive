@@ -93,7 +93,7 @@ def get_db():
 
 # The check lives in behive.auth (shared with the MCP server) and is attached to the whole
 # app below: every route except auth.OPEN_PATHS needs the key when one is configured.
-from behive.auth import ApiKeyMiddleware, add_cors, verify_auth  # noqa: E402,F401  (verify_auth: public name)
+from behive.auth import ApiKeyMiddleware, add_cors, route_path, start_message, verify_auth  # noqa: E402,F401  (verify_auth: public name)
 
 
 # ─── Rate Limiting ────────────────────────────────────────────────────────────
@@ -125,6 +125,7 @@ _research_limiter = TokenBucket(rate=5, per=60)
 async def lifespan(app: FastAPI):
     """Application lifespan — check DB connectivity on startup."""
     print("🐝 BeHive API starting...")
+    print(start_message(), flush=True)
     # Validate DB connection at startup (non-fatal — API still serves /health as degraded)
     try:
         conn = get_db()
@@ -283,7 +284,7 @@ async def security_middleware(request: Request, call_next):
     client_ip = request.client.host if request.client else "unknown"
     if not _rate_limiter.is_allowed(client_ip):
         return JSONResponse(status_code=429, content={"detail": "Too many requests. Max 60/min."}, headers={"Retry-After": "60"})
-    if request.url.path == "/research" and request.method == "POST":
+    if route_path(request.scope) == "/research" and request.method == "POST":
         if not _research_limiter.is_allowed(client_ip):
             return JSONResponse(status_code=429, content={"detail": "Research rate limit: max 5/min."}, headers={"Retry-After": "60"})
     response = await call_next(request)

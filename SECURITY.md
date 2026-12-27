@@ -26,7 +26,9 @@ BeHive has one optional API key. It protects both servers: the REST API (port 80
 MCP server (port 8090).
 
 ```bash
-# .env, or the environment of `behive serve`
+# Docker Compose: in .env next to docker-compose.yml.
+# `behive serve`: in its environment or in ~/.behive_runtime.env (BEHIVE_ENV_FILE names
+# another file). It does not read ./.env.
 BEHIVE_API_KEY=<long random value, for example from: openssl rand -hex 32>
 ```
 
@@ -49,6 +51,8 @@ When a key is set:
   start them together from one environment. If the API refuses the call, the tool result
   is an error (`isError: true`).
 - The key is compared in constant time.
+
+At start the API prints whether a key is required. Check that line after every change.
 
 When no key is set (the default): nothing is checked and every route is open. This is meant
 for a server that only listens on 127.0.0.1, which is the default (see Network Security).
@@ -92,7 +96,8 @@ The API (port 8091) has a built-in rate limit per client address, kept in memory
 | `/research` POST | 5 requests/min |
 
 Sliding window; the answer is `429 Too Many Requests` with a `Retry-After` header. Refused
-(401) requests count as well. The MCP server (port 8090) has no rate limit of its own.
+(401) requests count as well. The MCP server (port 8090) has no rate limit of its own. The
+brand check also accepts at most 10 requests per hour for one brand name.
 
 The client address is the address of the TCP peer. `X-Forwarded-For` is not read by BeHive.
 Behind a reverse proxy, uvicorn replaces the peer address with the client from
@@ -104,7 +109,8 @@ Docker Compose: the gateway address of the Compose network), put that address in
 
 ### Security Headers
 
-API responses (port 8091), except the 429 answer and CORS preflight answers, include:
+API responses (port 8091), except the 429 answer of the general limits, CORS preflight answers
+and the answer to an unexpected server error (500), include:
 - `X-Content-Type-Options: nosniff`
 - `X-Frame-Options: DENY`
 - `X-XSS-Protection: 1; mode=block`

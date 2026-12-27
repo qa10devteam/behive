@@ -284,7 +284,7 @@ async def search_network(
 ):
     """
     Search the local federated claim pool.
-    No remote BeHive network exists — auth not required to read.
+    No remote BeHive network exists. Needs the API key when the server has one.
     """
     if not _init_tables():
         raise HTTPException(503, "Federation database not available")
@@ -371,7 +371,7 @@ async def confirm_or_contradict():
 async def network_stats():
     """
     Local federated_claims pool stats. Not a remote BeHive network.
-    Public — no auth.
+    Needs the API key when the server has one.
     """
     if not _init_tables():
         raise HTTPException(503, "Federation database not available")

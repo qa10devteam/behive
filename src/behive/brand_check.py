@@ -65,7 +65,7 @@ async def check_brand_visibility(req: BrandCheckRequest):
     # For now, hash the brand name as pseudo-IP
     pseudo_ip = hashlib.md5(req.brand_name.lower().encode()).hexdigest()[:8]
     if not _rate_check(pseudo_ip):
-        raise HTTPException(429, "Rate limit exceeded. Try again in an hour.")
+        raise HTTPException(429, "Rate limit exceeded. Try again in an hour.", headers={"Retry-After": "3600"})
 
     # Use the configured LLM to check brand knowledge
     try:

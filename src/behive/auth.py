@@ -70,7 +70,7 @@ def key_accepted(headers) -> bool:
     return accepted
 
 
-def _route_path(scope) -> str:
+def route_path(scope) -> str:
     """The path the router matches: the request path without the ASGI root_path."""
     path = scope.get("path") or ""
     root = scope.get("root_path") or ""
@@ -80,7 +80,7 @@ def _route_path(scope) -> str:
 
 
 def is_open_path(scope) -> bool:
-    return _route_path(scope) in OPEN_PATHS
+    return route_path(scope) in OPEN_PATHS
 
 
 def verify_auth(request: HTTPConnection) -> None:
@@ -97,7 +97,12 @@ class ApiKeyMiddleware:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and not is_open_path(scope) and not key_accepted(Headers(scope=scope)):
+        guarded = scope["type"] in ("http", "websocket") and not is_open_path(scope)
+        if guarded and not key_accepted(Headers(scope=scope)):
+            if scope["type"] == "websocket":
+                await receive()                                          # websocket.connect
+                await send({"type": "websocket.close", "code": 1008})    # refused before it is accepted
+                return
             response = JSONResponse({"detail": DETAIL}, status_code=401, headers=_REFUSAL_HEADERS)
             await response(scope, receive, send)
             return
@@ -154,7 +159,13 @@ def add_cors(app) -> None:
 
 # ─── Bind address ─────────────────────────────────────────────────────────────
 
-DEFAULT_HOST = "127.0.0.1"
+def local_api_host(bind_host: str) -> str:
+    """The address, ready for a URL, at which a process on this machine reaches a server bound
+    to ``bind_host``. The key is sent there, so it is never a guess: only the wildcard
+    addresses are replaced, by the loopback address of the same family."""
+    host = (bind_host or "").strip().strip("[]")
+    host = {"": "127.0.0.1", "0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
+    return f"[{host}]" if ":" in host else host
 
 
 def is_loopback_host(host: str) -> bool:
@@ -165,6 +176,15 @@ def is_loopback_host(host: str) -> bool:
         return ipaddress.ip_address(host.strip("[]")).is_loopback
     except ValueError:
         return False
+
+
+def start_message() -> str:
+    """One line for the start of the API: whether callers need a key. A server on 127.0.0.1
+    behind a reverse proxy is public too, and nothing else would say that it is open."""
+    if configured_key():
+        return "🔒 API key required for the API and MCP"
+    return ("🔓 BEHIVE_API_KEY is not set: every route is open. Fine for local use only; "
+            "set it before you put this server behind a reverse proxy.")
 
 
 def open_bind_warning(host: str) -> Optional[str]:

@@ -43,6 +43,15 @@ def test_every_app_of_the_package_checks_the_key_for_all_its_routes():
     for where, call in apps:
         keywords = {k.arg: ast.unparse(k.value) for k in call.keywords}
         assert "verify_auth" in keywords.get("dependencies", ""), f"{where}: FastAPI() without the key check"
+        source = (ROOT / where.rsplit(":", 1)[0]).read_text(encoding="utf-8")
+        assert "add_middleware(ApiKeyMiddleware)" in source, f"{where}: mounts and plain routes need ApiKeyMiddleware"
+
+
+def test_no_server_framework_without_the_key_check():
+    """The check is known for FastAPI apps only: another kind of server needs its own check and tests first."""
+    other = [f"{where} {name}" for name in ("Starlette", "FastMCP", "HTTPServer", "ThreadingHTTPServer", "Flask")
+             for where, _ in _calls(name)]
+    assert not other, other
 
 
 def test_no_app_hardcodes_an_open_cors_policy():

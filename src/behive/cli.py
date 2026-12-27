@@ -17,8 +17,15 @@ def _install_compat():
         pass
 
 
+# Same names as behive.auth.KEY_ENV_VARS (not imported here: that would load FastAPI for every command).
+_KEY_ENV_VARS = ("BEHIVE_API_KEY", "BEHIVE_AUTH_TOKEN")
+
+
 def _load_runtime_env() -> None:
-    """Load this account's runtime config without overriding explicit environment."""
+    """Load this account's runtime config without overriding explicit environment.
+
+    A blank API key counts as not set (behive.auth), so it does not hide the key in the file.
+    """
     path = os.environ.get("BEHIVE_ENV_FILE") or os.path.expanduser("~/.behive_runtime.env")
     if not os.path.isfile(path):
         return
@@ -29,8 +36,11 @@ def _load_runtime_env() -> None:
                 continue
             key, val = line.split("=", 1)
             key = key.strip()
+            if key.startswith("export "):
+                key = key[len("export "):].strip()
             val = val.strip().strip('"').strip("'")
-            if key and key not in os.environ:
+            blank_key = key in _KEY_ENV_VARS and not os.environ.get(key, "").strip()
+            if key and (key not in os.environ or blank_key):
                 os.environ[key] = val
 
 
@@ -220,11 +230,15 @@ def cmd_serve(args):
     def _exit_on_sigterm(signum, frame):
         raise SystemExit(0)
 
-    previous_sigterm = None
-    try:
-        previous_sigterm = signal.signal(signal.SIGTERM, _exit_on_sigterm)
-    except ValueError:      # not the main thread
-        pass
+    previous = {}
+    for name in ("SIGTERM", "SIGBREAK"):    # SIGBREAK: Ctrl+Break, Windows only
+        number = getattr(signal, name, None)
+        if number is None:
+            continue
+        try:
+            previous[number] = signal.signal(number, _exit_on_sigterm)
+        except ValueError:      # not the main thread
+            break
 
     # Start API in main process (uvicorn)
     try:
@@ -241,25 +255,30 @@ def cmd_serve(args):
         print("\n\033[33m🐝 BeHive stopped.\033[0m")
     finally:
         mcp_proc.terminate()
-        if previous_sigterm is not None:
-            signal.signal(signal.SIGTERM, previous_sigterm)
+        mcp_proc.join(timeout=5)
+        if mcp_proc.is_alive():     # a request that hangs on the database would keep it alive
+            mcp_proc.kill()
+        for number, handler in previous.items():
+            if handler is not None:
+                signal.signal(number, handler)
 
 
 def _exit_with_parent() -> None:
-    """In the MCP subprocess on Linux: let the kernel stop it when `behive serve` dies,
-    also when that process is killed and cannot clean up."""
+    """In the MCP subprocess: exit when `behive serve` dies, also when it is killed and cannot
+    clean up. The parent's sentinel becomes ready at that moment on every platform."""
     import multiprocessing
+    import threading
+    from multiprocessing.connection import wait
+
     parent = multiprocessing.parent_process()
-    if parent is None or not sys.platform.startswith("linux"):
+    if parent is None:
         return
-    try:
-        import ctypes
-        import signal
-        ctypes.CDLL(None).prctl(1, int(signal.SIGTERM))    # PR_SET_PDEATHSIG
-    except Exception:
-        return
-    if os.getppid() != parent.pid:      # the parent died before the request took effect
-        raise SystemExit(0)
+
+    def watch():
+        wait([parent.sentinel])
+        os._exit(0)
+
+    threading.Thread(target=watch, name="behive-parent-watch", daemon=True).start()
 
 
 def _run_mcp_server(host: str, port: int, api_port: Optional[int] = None):
@@ -267,8 +286,11 @@ def _run_mcp_server(host: str, port: int, api_port: Optional[int] = None):
     import uvicorn
     _exit_with_parent()
     if api_port is not None:
-        # research_topic calls the API of this `behive serve` on loopback, with the key.
-        os.environ.setdefault("BEHIVE_API_PORT", str(api_port))
+        # research_topic sends the key to the API of this very `behive serve`: a value left in
+        # the environment must not point it at another process.
+        from behive.auth import local_api_host
+        os.environ["BEHIVE_API_HOST"] = local_api_host(host)
+        os.environ["BEHIVE_API_PORT"] = str(api_port)
     uvicorn.run(
         "behive.mcp_server:app",
         host=host,

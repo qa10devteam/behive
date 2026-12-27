@@ -157,13 +157,14 @@ async def _tool_research(req_id, args):
             body[name] = args[name]
 
     import httpx
-    api_port = os.environ.get("BEHIVE_API_PORT", "8091")
+    api_host = os.environ.get("BEHIVE_API_HOST") or "127.0.0.1"
+    api_port = os.environ.get("BEHIVE_API_PORT") or "8091"
     try:
         # The API asks for the same key as this server: pass the configured one on. The call
-        # is loopback-only, so proxy settings from the environment are not applied to it.
+        # stays on this machine, so proxy settings from the environment are not applied to it.
         async with httpx.AsyncClient(headers=outbound_headers(), trust_env=False) as client:
             resp = await client.post(
-                f"http://127.0.0.1:{api_port}/research",
+                f"http://{api_host}:{api_port}/research",
                 json=body,
                 timeout=30,
             )
