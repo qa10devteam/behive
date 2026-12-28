@@ -1,7 +1,8 @@
 """Web discovery through supported public search APIs, without SERP scraping.
 
-Priority: Exa (REST when keyed, otherwise MCP), Parallel, Keenable, keyed
-Brave/Serper/Tavily, configured SearXNG, optional DDGS, then Wikipedia fallback.
+Priority: Exa (REST when keyed, otherwise MCP), Parallel, Keenable, opt-in
+You.com, keyed Brave/Serper/Tavily, configured SearXNG, optional DDGS, then
+Wikipedia fallback.
 SearchEngine aggregates up to ten unique URLs per provider. Per-vendor health
 and request serialization are shared across engine instances in this process;
 refusals open a ten-minute circuit instead of retrying or changing identity.
@@ -283,6 +284,45 @@ class KeenableBackend(HTTPBackend):
             headers=headers, json={"query": query, "max_results": max(1, max_results)}))
         return [{"url": r.get("url", ""), "title": r.get("title", ""), "snippet": r.get("snippet") or r.get("description") or "", "source": self.name}
                 for r in (data.get("results") or [])[:max_results]]
+
+
+class YouComBackend(HTTPBackend):
+    """You.com Search, opt-in only.
+
+    YDC_API_KEY selects the official REST endpoint. Without a key the backend
+    stays off unless BEHIVE_YOUCOM_SEARCH=1, which selects You.com's keyless
+    public MCP endpoint. A refused key does not fall back to the keyless tier.
+    """
+    name = "youcom"
+    priority = -5
+    _TRUTHY = ("1", "true", "yes", "on")
+
+    def _check_available(self):
+        self.api_key = os.environ.get("YDC_API_KEY", "").strip()
+        keyless = os.environ.get("BEHIVE_YOUCOM_SEARCH", "").strip().lower() in self._TRUTHY
+        return bool(self.api_key) or keyless
+
+    async def _search(self, query, max_results=30, session=None, *, lang=None):
+        count = max(1, max_results)
+        if self.api_key:
+            text = await self._request("GET", "https://ydc-index.io/v1/search", session,
+                headers={"X-API-Key": self.api_key, "User-Agent": "behive"},
+                params={"query": query, "count": count})
+        else:
+            text = await self._mcp_call("https://api.you.com/mcp/free", "you-search", {"query": query, "count": count}, session)
+        try:
+            data = json.loads(text)
+        except ValueError:
+            raise BackendError(_breaker_reason(BackendError(text[:2000])) or "invalid You.com response")
+        if not isinstance(data, dict):
+            raise BackendError("invalid You.com response")
+        if data.get("error"):
+            raise BackendError(str(data["error"]))
+        hits = data.get("results") or {}
+        rows = [r for r in (hits.get("web") or []) + (hits.get("news") or []) if isinstance(r, dict)]
+        return [{"url": r.get("url", ""), "title": r.get("title", ""),
+                 "snippet": r.get("description") or " ".join(r.get("snippets") or []), "source": self.name}
+                for r in rows[:max_results]]
 
 
 class PlaywrightBackend(SearchBackend):
@@ -754,6 +794,7 @@ ALL_BACKENDS = [
     ExaBackend,
     ParallelBackend,
     KeenableBackend,
+    YouComBackend,
     SearXNGBackend,
     BraveBackend,
     SerperBackend,
@@ -768,7 +809,9 @@ class SearchEngine:
 
     Exa/Parallel/Keenable public tiers need no credentials. Setting EXA_API_KEY,
     PARALLEL_API_KEY or KEENABLE_API_KEY selects that vendor's official REST
-    endpoint, with no anonymous fallback for a refused key. BRAVE_SEARCH_API_KEY,
+    endpoint, with no anonymous fallback for a refused key. You.com is opt-in:
+    YDC_API_KEY enables its REST endpoint and BEHIVE_YOUCOM_SEARCH=1 enables its
+    keyless MCP tier; with neither set it is not loaded. BRAVE_SEARCH_API_KEY,
     SERPER_API_KEY, TAVILY_API_KEY and SEARXNG_URL retain their existing roles.
     The legacy Playwright helper is deliberately not in ALL_BACKENDS.
     """
